@@ -1,0 +1,109 @@
+{
+  "twitch_channel": "janespalma2004",
+  "stream_quality": "worst",
+  "sample_rate": 44100,
+  "chunk": 4096,
+  "history_frames": 6,
+  "reconnect_base_delay": 3,
+  "reconnect_max_delay": 60,
+  "flask_host": "127.0.0.1",
+  "flask_port": 5000,
+  "alert_log_file": "events.log",
+  "max_alert_history": 50,
+
+  "pan_threshold": 0.003,
+  "pan_ild_weight": 0.7,
+
+  "kalman": {
+    "process_noise": 0.0001,
+    "measurement_noise": 0.01
+  },
+
+  "discord": {
+    "webhook_url": null,
+    "username": "DayZ Sensor",
+
+    "cooldowns": {
+      "gunshot": 2.0,
+      "explosion": 3.0,
+      "footstep": 5.0,
+      "movement": 8.0,
+      "zombie": 4.0
+    },
+
+    "min_confidence": 0.7
+  },
+
+  "classes": {
+
+    "silence": {
+      "rms_min": 0.0,
+      "rms_max": 0.0009,
+      "freq_lo": 0,
+      "freq_hi": 22050,
+      "priority": 0,
+      "crest_min": 0,
+      "flatness_max": 1.0
+    },
+
+    "ambient": {
+      "rms_min": 0.0009,
+      "rms_max": 0.003,
+      "freq_lo": 80,
+      "freq_hi": 2500,
+      "priority": 1,
+      "crest_min": 0,
+      "flatness_max": 0.95
+    },
+
+    "footstep": {
+      "rms_min": 0.003,
+      "rms_max": 0.03,
+      "freq_lo": 40,
+      "freq_hi": 350,
+      "priority": 3,
+      "crest_min": 2.2,
+      "flatness_max": 0.45
+    },
+
+    "movement": {
+      "rms_min": 0.0045,
+      "rms_max": 0.08,
+      "freq_lo": 120,
+      "freq_hi": 1800,
+      "priority": 2,
+      "crest_min": 1.2,
+      "flatness_max": 0.85
+    },
+
+    "zombie": {
+      "rms_min": 0.008,
+      "rms_max": 0.2,
+      "freq_lo": 90,
+      "freq_hi": 1200,
+      "priority": 4,
+      "crest_min": 2.0,
+      "flatness_max": 0.55
+    },
+
+    "gunshot": {
+      "rms_min": 0.03,
+      "rms_max": 1.0,
+      "freq_lo": 40,
+      "freq_hi": 8000,
+      "priority": 6,
+      "crest_min": 7.0,
+      "flatness_max": 0.9
+    },
+
+    "explosion": {
+      "rms_min": 0.12,
+      "rms_max": 1.0,
+      "freq_lo": 20,
+      "freq_hi": 2500,
+      "priority": 7,
+      "crest_min": 3.5,
+      "flatness_max": 0.85
+    }
+  }
+}
