@@ -14,6 +14,7 @@ Improvements over v1:
 """
 
 import json
+import csv
 import math
 import os
 import subprocess
@@ -54,7 +55,7 @@ DEFAULT_CONFIG = {
     },
 
     "discord": {
-        "webhook_url": None ,
+        "webhook_url": "https://discord.com/api/webhooks/1505748037061050398/nU6_ZAF8l0_WKeHfcSK2w9MryhYUL3qTF4H5BvFlKC8OOM3cqvfAQIt0xys3tZSloqf3",
         "username": "DayZ Sensor",
         "cooldowns": {
             "gunshot":   2.0,
@@ -63,7 +64,7 @@ DEFAULT_CONFIG = {
             "movement":  8.0,
             "zombie":    4.0
         },
-        "min_confidence": 0.70
+        "min_confidence": 0.8
     },
 
     "classes": {
@@ -103,6 +104,81 @@ def load_config() -> dict:
 CFG = load_config()
 
 # ─────────────────────────────────────────────────────────────────────────────
+# ML TRAINING DATA LOGGER
+# ─────────────────────────────────────────────────────────────────────────────
+
+ML_DATASET = Path(__file__).parent / "ml_training_data.csv"
+
+FEATURE_COLUMNS = [
+    "timestamp",
+    "predicted_class",
+    "manual_label",
+    "confidence",
+    "rms",
+    "delta_rms",
+    "crest",
+    "flatness",
+    "pan",
+    "peak_freq",
+    "bandwidth",
+    "zero_cross_rate",
+    "low",
+    "mid",
+    "high",
+]
+
+
+def initialize_ml_dataset():
+    if not ML_DATASET.exists() or ML_DATASET.stat().st_size == 0:
+        with open(ML_DATASET, "w", newline="") as f:
+            writer = csv.writer(f)
+            writer.writerow(FEATURE_COLUMNS)
+        print(f"[ml] created {ML_DATASET}")
+
+
+def log_ml_event(
+    predicted_class,
+    confidence,
+    rms,
+    delta_rms,
+    crest,
+    flatness,
+    pan,
+    peak_freq,
+    bandwidth,
+    zero_cross_rate,
+    low,
+    mid,
+    high,
+    manual_label="unknown",
+):
+    row = [
+        time.time(),
+        predicted_class,
+        manual_label,
+        round(confidence, 4),
+        round(rms, 6),
+        round(delta_rms, 6),
+        round(crest, 4),
+        round(flatness, 4),
+        round(pan, 4),
+        round(peak_freq, 2),
+        round(bandwidth, 2),
+        round(zero_cross_rate, 4),
+        round(low, 4),
+        round(mid, 4),
+        round(high, 4),
+    ]
+
+    with open(ML_DATASET, "a", newline="") as f:
+        writer = csv.writer(f)
+        writer.writerow(row)
+
+
+initialize_ml_dataset()
+
+
+# ─────────────────────────────────────────────────────────────────────────────
 # FLASK
 # ─────────────────────────────────────────────────────────────────────────────
 
@@ -124,6 +200,9 @@ shared = {
     "high":       0.0,
     "crest":      0.0,
     "flatness":   0.0,
+    "peak_freq":  0.0,
+    "bandwidth":  0.0,
+    "zero_cross_rate": 0.0,
     "delta":      0.0,
     "voted":      "waiting",
     "alerts":     [],
@@ -212,41 +291,78 @@ class PanTracker:
 # FEATURE EXTRACTION
 # ─────────────────────────────────────────────────────────────────────────────
 
+def compute_peak_frequency(freqs: np.ndarray, spectrum: np.ndarray) -> float:
+    if len(spectrum) == 0:
+        return 0.0
+
+    idx = int(np.argmax(spectrum))
+    return float(freqs[idx])
+
+
+def compute_bandwidth(freqs: np.ndarray, spectrum: np.ndarray) -> float:
+    power = spectrum ** 2
+    total_power = float(np.sum(power))
+
+    if total_power <= 0:
+        return 0.0
+
+    centroid = float(np.sum(freqs * power) / total_power)
+
+    bandwidth = np.sqrt(
+        np.sum(((freqs - centroid) ** 2) * power) / total_power
+    )
+
+    return float(bandwidth)
+
+
+def compute_zero_cross_rate(signal: np.ndarray) -> float:
+    if len(signal) < 2:
+        return 0.0
+
+    signs = np.sign(signal)
+    return float(np.mean(np.abs(np.diff(signs))) / 2)
+
+
 def compute_features(mono: np.ndarray, sr: int) -> dict:
     n = len(mono)
     rms = float(np.sqrt(np.mean(mono ** 2)) + 1e-9)
 
-    window   = np.hanning(n)
+    window = np.hanning(n)
     windowed = mono * window
-    fft_mag  = np.abs(np.fft.rfft(windowed))
-    freqs    = np.fft.rfftfreq(n, 1 / sr)
+    fft_mag = np.abs(np.fft.rfft(windowed))
+    freqs = np.fft.rfftfreq(n, 1 / sr)
 
     def band_energy(lo, hi):
         mask = (freqs >= lo) & (freqs <= hi)
         return float(np.mean(fft_mag[mask])) if mask.any() else 0.0
 
-    low  = band_energy(20,   300)
-    mid  = band_energy(300,  2000)
+    low = band_energy(20, 300)
+    mid = band_energy(300, 2000)
     high = band_energy(2000, 8000)
 
-    # crest factor: peak / rms  (impulsive sounds have high crest)
     peak = float(np.max(np.abs(mono)) + 1e-9)
     crest = peak / rms
 
-    # spectral flatness: geometric mean / arithmetic mean of spectrum
     eps = 1e-9
     mag_nonzero = fft_mag + eps
     geo_mean = float(np.exp(np.mean(np.log(mag_nonzero))))
     ari_mean = float(np.mean(mag_nonzero))
-    flatness = geo_mean / ari_mean  # 0 = tonal, 1 = noise-like
+    flatness = geo_mean / ari_mean
+
+    peak_freq = compute_peak_frequency(freqs, fft_mag)
+    bandwidth = compute_bandwidth(freqs, fft_mag)
+    zero_cross_rate = compute_zero_cross_rate(mono)
 
     return {
-        "rms":      rms,
-        "low":      low,
-        "mid":      mid,
-        "high":     high,
-        "crest":    crest,
+        "rms": rms,
+        "low": low,
+        "mid": mid,
+        "high": high,
+        "crest": crest,
         "flatness": flatness,
+        "peak_freq": peak_freq,
+        "bandwidth": bandwidth,
+        "zero_cross_rate": zero_cross_rate,
     }
 
 
@@ -538,6 +654,9 @@ def main():
                 "high":       round(feats["high"], 2),
                 "crest":      round(feats["crest"], 2),
                 "flatness":   round(feats["flatness"], 4),
+                "peak_freq":  round(feats["peak_freq"], 2),
+                "bandwidth":  round(feats["bandwidth"], 2),
+                "zero_cross_rate": round(feats["zero_cross_rate"], 4),
                 "delta":      round(delta, 5),
                 "voted":      voted,
                 "status":     "listening",
@@ -553,6 +672,23 @@ def main():
                 f"| {bar:<40}"
             )
             sys.stdout.flush()
+
+            # ML training data log
+            log_ml_event(
+                predicted_class=voted,
+                confidence=conf,
+                rms=rms_k,
+                delta_rms=delta,
+                crest=feats["crest"],
+                flatness=feats["flatness"],
+                pan=pan_smooth,
+                peak_freq=feats["peak_freq"],
+                bandwidth=feats["bandwidth"],
+                zero_cross_rate=feats["zero_cross_rate"],
+                low=feats["low"],
+                mid=feats["mid"],
+                high=feats["high"],
+            )
 
             # alert
             if alerts.should_alert(voted, conf):
